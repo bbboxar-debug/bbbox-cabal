@@ -3,6 +3,10 @@ import {createHmac,createHash,timingSafeEqual} from 'node:crypto';
 const json=(d,status=200)=>new Response(JSON.stringify(d),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 function admin(req){if(!process.env.SESSION_SECRET)return false;const t=(req.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('bbbox_admin='))?.slice(12);if(!t)return false;const [expiry,sig]=t.split('.');if(!sig||Number(expiry)<Date.now())return false;const hash=x=>createHash('sha256').update(x).digest();return timingSafeEqual(hash(sig),hash(createHmac('sha256',process.env.SESSION_SECRET).update(expiry).digest('hex')));}
 const db=()=>getStore({name:'bbbox-orders',consistency:'strong'});
+// Keep only diagnostic codes and field paths, never gateway payloads or card values.
+const safeCode=x=>typeof x==='string'&&/^[A-Za-z_][A-Za-z0-9_.:-]{0,79}$/.test(x)&&!/[0-9]{6}/.test(x)?x:null;
+function diagnostic(result){return {type:safeCode(result?.error_type)||safeCode(result?.error?.type),fields:(Array.isArray(result?.validation_errors)?result.validation_errors:[]).slice(0,12).map(x=>({code:safeCode(x.code),param:safeCode(x.param)})).filter(x=>x.code||x.param)};}
+function view(r){const invalid=r.status==='request_error'||(r.httpStatus>=400&&r.httpStatus<500);const d=r.diagnostic;const details=d?[d.type,...(d.fields||[]).map(x=>[x.param,x.code].filter(Boolean).join(': '))].filter(Boolean).join(' · '):'';return {status:invalid?'request_error':r.status,paymentId:r.paymentId||null,httpStatus:r.httpStatus||null,diagnostic:d||null,message:invalid?'Payway devolvió HTTP '+r.httpStatus+'. La solicitud no fue aceptada.'+(details?' Detalle: '+details: ' El registro anterior no conservó el motivo específico del error.'):(r.status==='sandbox_approved'?'Prueba aprobada por Payway. No es una venta real.':r.status==='sandbox_rejected'?'Payway rechazó la prueba. No se registró una venta.':'No se pudo confirmar el resultado. Este es el estado guardado; no es una nueva consulta a Payway. No repitas el pago.')};}
 export default async function(req){
  try{
  const action=new URL(req.url).searchParams.get('action');
@@ -18,11 +22,11 @@ export default async function(req){
  if(order.items.some(x=>![0,3].includes(x.id)))return json({error:'El pago único está disponible solo para planes de un mes. La suscripción trimestral requiere la habilitación de débito automático.'},400);
  if(order.status==='paid')return json({error:'Este pedido ya figura pagado.'},409);
  const attempts=getStore({name:'bbbox-sandbox-payments',consistency:'strong'});
- if(action==='status'){const result=await attempts.get(order.id,{type:'json'});return json({payment:result?{status:result.status,paymentId:result.paymentId||null}:null});}
+ if(action==='status'){const result=await attempts.get(order.id,{type:'json'});return json({payment:result?view(result):null});}
  if(action!=='charge')return json({error:'Ruta no disponible'},404);
  if(typeof data.token!=='string'||!/^[A-Za-z0-9_-]{8,200}$/.test(data.token)||typeof data.bin!=='string'||!/^\d{6,8}$/.test(data.bin))return json({error:'Token de tarjeta inválido'},400);
  const amount=Math.round(order.subtotal*100);if(!Number.isSafeInteger(amount)||amount<=0)return json({error:'Importe inválido'},400);
- const existing=await attempts.get(order.id,{type:'json'});if(existing)return json({status:existing.status,paymentId:existing.paymentId||null,message:'Ya existe un intento para este pedido. No se volvió a cobrar.'});
+ const existing=await attempts.get(order.id,{type:'json'});if(existing)return json({...view(existing),message:view(existing).message+' No se volvió a enviar el pago.'});
  const locked=await attempts.setJSON(order.id,{status:'processing',createdAt:new Date().toISOString(),amount},{onlyIfNew:true});if(!locked.modified)return json({error:'El pedido ya está siendo procesado. Consultá su estado antes de volver a intentar.'},409);
  const operation='BBX'+order.id.replaceAll('-','');
  const payload={site_transaction_id:operation,token:data.token,payment_method_id:27,bin:data.bin,amount,currency:'ARS',installments:1,payment_type:'single',sub_payments:[],description:'BBbox Cabal - prueba sin envío',customer:{id:order.id,email:order.customer.email}};
@@ -31,9 +35,9 @@ export default async function(req){
  catch{await attempts.setJSON(order.id,{status:'review',operation,amount,createdAt:new Date().toISOString()});return json({status:'review',message:'No se pudo confirmar la respuesta de Payway. No repitas el pago: revisá la operación en el portal.'},202);}
  // Never accept a browser callback or a success URL as proof of payment.
  const verified=response.ok&&result.status==='approved'&&Number(result.amount)===amount&&result.site_transaction_id===operation&&Number(result.payment_method_id)===27&&String(result.currency).toUpperCase()==='ARS'&&String(result.site_id)===String(process.env.PAYWAY_SITE_ID);
- const rejected=result.status==='rejected';const status=verified?'sandbox_approved':rejected?'sandbox_rejected':'review';
- const record={status,paymentId:result.id||null,operation,amount,createdAt:new Date().toISOString(),gatewayStatus:typeof result.status==='string'?result.status:'unknown',httpStatus:response.status};await attempts.setJSON(order.id,record);
+ const rejected=result.status==='rejected';const status=verified?'sandbox_approved':rejected?'sandbox_rejected':response.status>=400&&response.status<500?'request_error':'review';
+ const record={status,paymentId:result.id||null,operation,amount,createdAt:new Date().toISOString(),gatewayStatus:typeof result.status==='string'?result.status:'unknown',httpStatus:response.status,diagnostic:response.ok?null:diagnostic(result)};await attempts.setJSON(order.id,record);
  const current=await db().get(order.id,{type:'json'});await db().setJSON(order.id,{...current,sandboxPayment:record});
- return json({status,paymentId:record.paymentId,message:verified?'Prueba aprobada por Payway. No es una venta real.':rejected?'Payway rechazó la prueba. No se registró una venta.':'Resultado pendiente de revisión en Payway; no repitas el intento.'});
+ return json(view(record));
  }catch{return json({error:'No pudimos completar la prueba. Revisá el estado del pedido antes de repetirla.'},500)}
 }
