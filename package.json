@@ -1,1 +1,1 @@
-{"name":"bbbox-cabal","private":true,"type":"module","dependencies":{"@netlify/blobs":"^10.0.0"},"scripts":{"build":"node --check netlify/functions/api.mjs"}}
+{"name": "bbbox-cabal", "private": true, "type": "module", "dependencies": {"@netlify/blobs": "^10.0.0"}, "scripts": {"build": "node --check netlify/functions/api.mjs && node --check netlify/functions/payway.mjs"}}

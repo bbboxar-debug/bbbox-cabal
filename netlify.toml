@@ -13,3 +13,10 @@
     Cache-Control = "no-store"
     X-Frame-Options = "DENY"
     Referrer-Policy = "same-origin"
+
+[[headers]]
+  for = "/payway-prueba.html"
+  [headers.values]
+    Cache-Control = "no-store"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "no-referrer"
