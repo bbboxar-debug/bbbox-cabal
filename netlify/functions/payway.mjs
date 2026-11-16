@@ -17,7 +17,7 @@ export default async function(req){
  if(process.env.PAYWAY_ENV!=='sandbox')return json({error:'Esta versión solo habilita pruebas sandbox. No admite cobros reales.'},403);
  if(!admin(req))return json({error:'Para probar pagos ingresá primero al panel administrativo en este mismo navegador.'},401);
  if(!process.env.PAYWAY_PUBLIC_KEY||!process.env.PAYWAY_PRIVATE_KEY||!process.env.PAYWAY_SITE_ID)return json({error:'Falta completar la configuración de prueba de Payway.'},503);
- if(action==='config'&&req.method==='GET')return json({environment:'sandbox',publicKey:process.env.PAYWAY_PUBLIC_KEY,siteId:process.env.PAYWAY_SITE_ID,endpoint:'https://developers.decidir.com/api/v2',paymentMethodId:27});
+ if(action==='config'&&req.method==='GET')return json({environment:'sandbox',publicKey:process.env.PAYWAY_PUBLIC_KEY,siteId:process.env.PAYWAY_SITE_ID,endpoint:'https://developers.decidir.com/api/v2',paymentMethodId:63});
  if(req.method!=='POST'||req.headers.get('origin')!==new URL(req.url).origin)return json({error:'Solicitud no autorizada'},403);
  const raw=await req.text();if(raw.length>3000)return json({error:'Solicitud demasiado grande'},413);const data=JSON.parse(raw);
  if(typeof data.orderId!=='string'||!/^[0-9a-f-]{36}$/.test(data.orderId))return json({error:'Pedido inválido'},400);
@@ -32,12 +32,12 @@ export default async function(req){
  const existing=await attempts.get(order.id,{type:'json'});if(existing)return json({...view(existing),message:view(existing).message+' No se volvió a enviar el pago.'});
  const locked=await attempts.setJSON(order.id,{status:'processing',createdAt:new Date().toISOString(),amount},{onlyIfNew:true});if(!locked.modified)return json({error:'El pedido ya está siendo procesado. Consultá su estado antes de volver a intentar.'},409);
  const operation='BBX'+order.id.replaceAll('-','');
- const payload={site_transaction_id:operation,token:data.token,payment_method_id:27,bin:data.bin,amount,currency:'ARS',installments:1,payment_type:'single',sub_payments:[],description:'BBbox Cabal - prueba sin envío',customer:{id:order.id,email:order.customer.email}};
+ const payload={site_transaction_id:operation,token:data.token,payment_method_id:63,bin:data.bin,amount,currency:'ARS',installments:1,payment_type:'single',sub_payments:[],description:'BBbox Cabal - prueba sin envío',customer:{id:order.id,email:order.customer.email}};
  let response,result;
  try{response=await fetch('https://developers.decidir.com/api/v2/payments',{method:'POST',headers:{apikey:process.env.PAYWAY_PRIVATE_KEY,'Content-Type':'application/json','X-Source':Buffer.from(JSON.stringify({service:'SDK-NODE',grouper:'BBbox',developer:'BBbox'})).toString('base64')},body:JSON.stringify(payload),signal:AbortSignal.timeout(18000)});result=await response.json();}
  catch{await attempts.setJSON(order.id,{status:'review',operation,amount,createdAt:new Date().toISOString()});return json({status:'review',message:'No se pudo confirmar la respuesta de Payway. No repitas el pago: revisá la operación en el portal.'},202);}
  // Never accept a browser callback or a success URL as proof of payment.
- const verified=response.ok&&result.status==='approved'&&Number(result.amount)===amount&&result.site_transaction_id===operation&&Number(result.payment_method_id)===27&&String(result.currency).toUpperCase()==='ARS'&&String(result.site_id)===String(process.env.PAYWAY_SITE_ID);
+ const verified=response.ok&&result.status==='approved'&&Number(result.amount)===amount&&result.site_transaction_id===operation&&Number(result.payment_method_id)===63&&String(result.currency).toUpperCase()==='ARS'&&String(result.site_id)===String(process.env.PAYWAY_SITE_ID);
  const rejected=result.status==='rejected';const status=verified?'sandbox_approved':rejected?'sandbox_rejected':response.status>=400&&response.status<500?'request_error':'review';
  const record={status,paymentId:result.id||null,operation,amount,createdAt:new Date().toISOString(),gatewayStatus:typeof result.status==='string'?result.status:'unknown',httpStatus:response.status,diagnostic:response.ok?null:diagnostic(result,[data.token,data.bin,order.customer.email,order.id])};await attempts.setJSON(order.id,record);
  const current=await db().get(order.id,{type:'json'});await db().setJSON(order.id,{...current,sandboxPayment:record});
