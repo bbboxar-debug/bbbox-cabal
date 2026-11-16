@@ -1,0 +1,38 @@
+BBBOX CABAL — LANDING + PANEL ADMINISTRATIVO
+
+CONTENIDO
+public/index.html: landing aprobada y formulario de datos del comprador.
+public/admin.html: panel privado, búsqueda, detalles y exportación CSV.
+netlify/functions/api.mjs: acceso privado y almacenamiento de pedidos en Netlify Blobs.
+
+ESTADO
+Este paquete contiene el código; no está conectado todavía a tu cuenta de Netlify.
+No se guardan datos personales en el navegador ni se incluyen clientes ficticios.
+Los pedidos nuevos se registran como PENDIENTES. No son ventas pagadas.
+Payway y Correo Argentino todavía no están integrados. La fecha de pago permanece vacía.
+Los importes del servidor conservan los valores aprobados y se recalculan sin confiar en el navegador.
+
+PUBLICACIÓN
+No subir únicamente el HTML ni usar una carga estática del ZIP para activar el panel.
+Publicar este proyecto completo mediante un repositorio conectado a Netlify o Netlify CLI.
+En Netlify: build npm run build; carpeta publicada public; funciones netlify/functions.
+Instalar dependencias mediante npm install (se incluye package-lock.json si la instalación se completó).
+Configurar en Netlify, nunca en el HTML:
+ADMIN_PASSWORD: contraseña larga y única para tu acceso.
+SESSION_SECRET: valor aleatorio de al menos 32 bytes. Puede generarse con:
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+Activar almacenamiento Netlify Blobs en el mismo proyecto.
+Acceso al panel: https://TU-DOMINIO/admin.html
+
+ANTES DE HABILITAR PEDIDOS REALES
+Configurar protección contra abuso y limitación de intentos en /api/login y /api/orders.
+Conectar Payway, verificar sus notificaciones del lado servidor y usar fecha de pago confirmada.
+Conectar cotización de Correo Argentino y sumar el envío al importe final.
+Probar registro, lectura privada, exportación, pago rechazado y pago aprobado.
+Establecer aviso de privacidad, acceso restringido y política de conservación de datos.
+El CSV contiene datos personales: compartirlo solamente con quienes gestionen pedidos.
+
+CAMBIOS DE PRECIOS
+Ingresar a /admin.html y usar Precios y banner principal. No es necesario volver a subir archivos para estos cambios. Guardar y actualizar la landing.
+El panel incluye edición de precios de lista, descuento Cabal y adicional trimestral. Los valores se guardan en Netlify Blobs y se usan en las cuatro tarjetas, las fichas y el carrito. Los pedidos anteriores mantienen los importes originales.
+El banner principal se cambia desde el panel mediante JPG, PNG o WebP de hasta 2 MB; incluye vista previa y restauración del original.
