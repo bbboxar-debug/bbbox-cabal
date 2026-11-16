@@ -34,7 +34,7 @@ export default async function(req){
  const operation='BBX'+order.id.replaceAll('-','');
  const payload={site_transaction_id:operation,token:data.token,payment_method_id:27,bin:data.bin,amount,currency:'ARS',installments:1,payment_type:'single',sub_payments:[],description:'BBbox Cabal - prueba sin envío',customer:{id:order.id,email:order.customer.email}};
  let response,result;
- try{response=await fetch('https://developers.decidir.com/api/v2/payments',{method:'POST',headers:{apikey:process.env.PAYWAY_PRIVATE_KEY,'Content-Type':'application/json','X-Source':'BBbox-Netlify-Sandbox'},body:JSON.stringify(payload),signal:AbortSignal.timeout(18000)});result=await response.json();}
+ try{response=await fetch('https://developers.decidir.com/api/v2/payments',{method:'POST',headers:{apikey:process.env.PAYWAY_PRIVATE_KEY,'Content-Type':'application/json','X-Source':Buffer.from(JSON.stringify({service:'SDK-NODE',grouper:'BBbox',developer:'BBbox'})).toString('base64')},body:JSON.stringify(payload),signal:AbortSignal.timeout(18000)});result=await response.json();}
  catch{await attempts.setJSON(order.id,{status:'review',operation,amount,createdAt:new Date().toISOString()});return json({status:'review',message:'No se pudo confirmar la respuesta de Payway. No repitas el pago: revisá la operación en el portal.'},202);}
  // Never accept a browser callback or a success URL as proof of payment.
  const verified=response.ok&&result.status==='approved'&&Number(result.amount)===amount&&result.site_transaction_id===operation&&Number(result.payment_method_id)===27&&String(result.currency).toUpperCase()==='ARS'&&String(result.site_id)===String(process.env.PAYWAY_SITE_ID);
