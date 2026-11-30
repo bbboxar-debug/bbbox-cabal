@@ -1,5 +1,5 @@
 import {getStore} from '@netlify/blobs';
-import {createHmac,createHash,timingSafeEqual} from 'node:crypto';
+import {createHmac,createHash,timingSafeEqual,randomUUID} from 'node:crypto';
 const json=(d,status=200)=>new Response(JSON.stringify(d),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 function admin(req){if(!process.env.SESSION_SECRET)return false;const t=(req.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('bbbox_admin='))?.slice(12);if(!t)return false;const [expiry,sig]=t.split('.');if(!sig||Number(expiry)<Date.now())return false;const hash=x=>createHash('sha256').update(x).digest();return timingSafeEqual(hash(sig),hash(createHmac('sha256',process.env.SESSION_SECRET).update(expiry).digest('hex')));}
 const db=()=>getStore({name:'bbbox-orders',consistency:'strong'});
@@ -26,8 +26,21 @@ export default async function(req){
  if(order.status==='paid')return json({error:'Este pedido ya figura pagado.'},409);
  const attempts=getStore({name:'bbbox-sandbox-payments',consistency:'strong'});
  if(action==='status'){const result=await attempts.get(order.id,{type:'json'});return json({payment:result?view(result):null});}
+ if(action==='retry'){
+ const previous=await attempts.get(order.id,{type:'json'});
+ const isBinValidation=previous?.status==='request_error'&&previous.httpStatus===400&&!previous.paymentId&&(previous.diagnostic?.fields||[]).some(f=>f.param==='bin'&&f.code==='invalid_param');
+ if(!isBinValidation)return json({error:'Solo se puede preparar un nuevo pedido cuando Payway confirmó un error de validación del BIN sin operación de pago. Los demás estados requieren revisión.'},409);
+ const retryKey='retry-'+order.id,priorRetry=await attempts.get(retryKey,{type:'json'});
+ if(priorRetry){const ready=await db().get(priorRetry.orderId,{type:'json'});return ready?json({orderId:ready.id,reused:true}):json({error:'El nuevo pedido está en preparación. Consultá el panel antes de volver a intentar.'},409);}
+ const nextId=randomUUID(),createdAt=new Date().toISOString();
+ const reserved=await attempts.setJSON(retryKey,{orderId:nextId,createdAt},{onlyIfNew:true});
+ if(!reserved.modified)return json({error:'Ya se está preparando un nuevo pedido de prueba. Consultá el panel.'},409);
+ const {sandboxPayment,...original}=order;
+ await db().setJSON(nextId,{...original,id:nextId,createdAt,paidAt:null,status:'pending',sandboxRetryOf:order.id});
+ return json({orderId:nextId},201);
+ }
  if(action!=='charge')return json({error:'Ruta no disponible'},404);
- if(typeof data.token!=='string'||!/^[A-Za-z0-9_-]{8,200}$/.test(data.token)||typeof data.bin!=='string'||!/^\d{6,8}$/.test(data.bin))return json({error:'Token de tarjeta inválido'},400);
+ if(typeof data.token!=='string'||!/^[A-Za-z0-9_-]{8,200}$/.test(data.token)||typeof data.bin!=='string'||!/^\d{6}$/.test(data.bin))return json({error:'Token de tarjeta inválido'},400);
  const amount=Math.round(order.subtotal*100);if(!Number.isSafeInteger(amount)||amount<=0)return json({error:'Importe inválido'},400);
  const existing=await attempts.get(order.id,{type:'json'});if(existing)return json({...view(existing),message:view(existing).message+' No se volvió a enviar el pago.'});
  const locked=await attempts.setJSON(order.id,{status:'processing',createdAt:new Date().toISOString(),amount},{onlyIfNew:true});if(!locked.modified)return json({error:'El pedido ya está siendo procesado. Consultá su estado antes de volver a intentar.'},409);
