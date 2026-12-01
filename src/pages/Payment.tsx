@@ -4,6 +4,13 @@ import {binFromCard, canRetry, loadSdk, paywayCall, tokenBinMatches, type Paymen
 
 const UUID = /^[0-9a-f-]{36}$/;
 
+/** Deja solo dígitos en los campos numéricos (acepta tarjetas escritas o pegadas con espacios o guiones). */
+const digitsOnly = (e: FormEvent<HTMLInputElement>) => {
+  const el = e.currentTarget;
+  const clean = el.value.replace(/\D/g, '');
+  if (clean !== el.value) el.value = clean;
+};
+
 /** Datos de la tarjeta: nunca se envían al servidor propio; solo el token y los 6 primeros dígitos. */
 function clearCardFields(form: HTMLFormElement) {
   form.querySelectorAll('input').forEach(x => {
@@ -125,7 +132,7 @@ export default function Payment({orderId}: {orderId: string}) {
       <form id="payment-form" ref={form} hidden={!showForm} autoComplete="off" onSubmit={submit}>
         <label>
           Tarjeta Cabal de prueba
-          <input ref={card} data-decidir="card_number" id="card-number" inputMode="numeric" pattern="[0-9]{16,19}" maxLength={19} required />
+          <input ref={card} data-decidir="card_number" id="card-number" inputMode="numeric" autoComplete="off" pattern="[0-9]{16,19}" maxLength={23} onInput={digitsOnly} required />
         </label>
         <label>
           Titular de prueba
@@ -134,21 +141,21 @@ export default function Payment({orderId}: {orderId: string}) {
         <div className="row">
           <label>
             Mes de vencimiento (MM)
-            <input data-decidir="card_expiration_month" inputMode="numeric" pattern="(0[1-9]|1[0-2])" maxLength={2} required />
+            <input data-decidir="card_expiration_month" inputMode="numeric" pattern="(0[1-9]|1[0-2])" maxLength={2} onInput={digitsOnly} required />
           </label>
           <label>
             Año de vencimiento (AA)
-            <input data-decidir="card_expiration_year" inputMode="numeric" pattern="[0-9]{2}" maxLength={2} required />
+            <input data-decidir="card_expiration_year" inputMode="numeric" pattern="[0-9]{2}" maxLength={2} onInput={digitsOnly} required />
           </label>
         </div>
         <div className="row">
           <label>
             Código de seguridad de prueba
-            <input type="password" data-decidir="security_code" inputMode="numeric" pattern="[0-9]{3,4}" maxLength={4} required />
+            <input type="password" data-decidir="security_code" inputMode="numeric" autoComplete="off" pattern="[0-9]{3,4}" maxLength={4} onInput={digitsOnly} required />
           </label>
           <label>
             DNI de prueba
-            <input data-decidir="card_holder_doc_number" inputMode="numeric" pattern="[0-9]{7,8}" maxLength={8} required />
+            <input data-decidir="card_holder_doc_number" inputMode="numeric" pattern="[0-9]{7,8}" maxLength={10} onInput={digitsOnly} required />
           </label>
         </div>
         <input type="hidden" data-decidir="card_holder_doc_type" value="dni" />

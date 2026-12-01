@@ -63,6 +63,26 @@ describe('página de pago (sandbox)', () => {
     expect((form.querySelector('#card-number') as HTMLInputElement).value).toBe('');
   });
 
+  it('acepta la tarjeta escrita o pegada con espacios y la deja en dígitos', async () => {
+    mockSdk('58605700');
+    render(<Payment orderId={ORDER} />);
+    const form = await waitFor(() => {
+      const f = document.querySelector('#payment-form') as HTMLFormElement;
+      expect(f.hidden).toBe(false);
+      return f;
+    });
+    const card = form.querySelector('#card-number') as HTMLInputElement;
+    fireEvent.input(card, {target: {value: '5860 5700 0000 0008'}});
+    expect(card.value).toBe('5860570000000008');
+    expect(card.validity.patternMismatch).toBe(false);
+    fireEvent.input(card, {target: {value: '5860-5700-0000-0008'}});
+    expect(card.value).toBe('5860570000000008');
+    fireEvent.submit(form);
+    await waitFor(() => expect(document.querySelector('#result')!.textContent).toContain('Prueba aprobada'));
+    expect(posted.bin).toBe('586057');
+    expect(JSON.stringify(posted)).not.toContain('0000000008');
+  });
+
   it('rechaza un identificador de pedido inválido sin llamar al servidor', async () => {
     mockSdk('58605700');
     render(<Payment orderId="no-es-un-pedido" />);
