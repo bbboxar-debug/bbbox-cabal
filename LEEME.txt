@@ -29,6 +29,16 @@ Build: npm run build · Carpeta publicada: dist · Funciones: netlify/functions
 Las variables de arriba se configuran en Netlify (Project configuration → Environment variables), nunca en el código.
 Activar Netlify Blobs en el mismo proyecto.
 
+MODELO DE DATOS (shared/model.mjs, compartido entre la tienda y las funciones)
+Productos con id estable: kluxury-1m, kluxury-3m, kdeluxe-3m, kdeluxe-1m. Nunca cambiar ni reutilizar un id;
+para un producto nuevo, agregar un id nuevo. El orden del catálogo es el orden en que se muestran.
+Estados del pedido: pendiente de pago → pago en revisión / pago rechazado / pagado → enviado → entregado; y cancelado.
+Payway mueve el pedido a pagado, rechazado o en revisión. Desde /admin el equipo puede: marcar pagado a mano
+(indicando cómo se cobró), confirmar o rechazar un pago en revisión, enviar, entregar y cancelar (con motivo).
+Cada cambio queda en el historial del pedido. Un pago de prueba (sandbox) no cuenta como venta y no se puede enviar.
+Los pedidos, carritos, precios y links guardados en el formato anterior (posición 0 a 3) se leen y convierten solos;
+no hace falta migrar ni borrar nada.
+
 ESTADO DEL PAGO
 Solo ambiente de prueba (PAYWAY_ENV=sandbox). La función rechaza cualquier otro valor: no cobra dinero real.
 Solo planes de 1 mes. Las suscripciones de 3 meses requieren débito automático (pendiente).

@@ -1,3 +1,7 @@
+import type {Order, OrderStatus, PricedProduct} from '../../shared/model.mjs';
+
+export type {Customer, Order, OrderItem, OrderStatus, Payment, StatusChange} from '../../shared/model.mjs';
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -23,21 +27,12 @@ export async function api<T = unknown>(path: string, options: RequestInit = {}):
   return data as T;
 }
 
-export type Customer = {
-  name: string; dni: string; phone: string; email: string; street: string; number: string;
-  unit: string; city: string; province: string; postcode: string;
-};
-
-export type SandboxPayment = {status: string; paymentId?: string | null};
-
-export type Order = {
-  id: string; createdAt: string; paidAt: string | null; status: 'pending' | 'paid';
-  customer: Customer; items: {id: number; name: string; qty: number; unitPrice: number}[];
-  subtotal: number; shipping: number | null; currency: string; sandboxPayment?: SandboxPayment;
-};
-
 export type SiteConfig = {
-  products: {id: number; name: string; months: number; list: number; discount: number; extra: number; total: number}[];
+  products: PricedProduct[];
   banner: string | null;
   revision: number;
 };
+
+/** Cambia el estado de un pedido desde el panel. El servidor valida que el cambio esté permitido. */
+export const changeOrderStatus = (id: string, status: OrderStatus, note: string) =>
+  api<{order: Order}>('orders/' + id, {method: 'PATCH', body: JSON.stringify({status, note})});

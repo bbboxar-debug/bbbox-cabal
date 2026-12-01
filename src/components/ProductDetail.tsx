@@ -2,11 +2,11 @@ import {useState, type FormEvent} from 'react';
 import descriptions from '../data/descriptions';
 import galleries from '../data/galleries';
 import {money} from '../lib/money';
-import {monthLabel, type Product} from '../lib/products';
+import {monthLabel, type Product, type ProductId} from '../lib/products';
 
 const WHATSAPP = 'https://wa.me/5491126281702?text=';
 
-type Props = {product: Product; onAdd: (id: number, qty: number) => void; onAdded: () => void};
+type Props = {product: Product; onAdd: (id: ProductId, qty: number) => void; onAdded: () => void};
 
 export default function ProductDetail({product, onAdd, onAdded}: Props) {
   const photos = galleries[product.id];

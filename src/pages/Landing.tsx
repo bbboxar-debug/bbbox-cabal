@@ -8,15 +8,18 @@ import PlanCard from '../components/PlanCard';
 import ProductDetail from '../components/ProductDetail';
 import {api, type SiteConfig} from '../lib/api';
 import {cartCount, useCart} from '../lib/cart';
-import {defaultProducts, finalPrice, type Product} from '../lib/products';
+import {toProductId} from '../../shared/model.mjs';
+import {defaultProducts, type Product} from '../lib/products';
 
 const TITLE = 'BBbox × Cabal';
 
-/** Ficha de producto en el hash: #producto-0 … #producto-3. */
-function productIdFromHash(hash: string, max: number) {
-  const m = hash.match(/^#producto-(\d)$/);
-  const id = m ? Number(m[1]) : -1;
-  return id >= 0 && id < max ? id : -1;
+/**
+ * Ficha de producto en el hash: #producto-kluxury-1m, etc.
+ * Los links viejos (#producto-0 … #producto-3) siguen funcionando.
+ */
+function productIdFromHash(hash: string) {
+  const m = hash.match(/^#producto-([a-z0-9-]+)$/);
+  return m ? toProductId(m[1]) : null;
 }
 
 function useHash() {
@@ -36,16 +39,13 @@ export default function Landing() {
   const [cartOpen, setCartOpen] = useState(false);
   const [customerOpen, setCustomerOpen] = useState(false);
   const hash = useHash();
-  const productId = productIdFromHash(hash, products.length);
-  const product = productId >= 0 ? products[productId] : null;
+  const productId = productIdFromHash(hash);
+  const product = productId ? products.find(p => p.id === productId) ?? null : null;
 
   /** Los precios finales vienen del servidor; los valores locales solo son respaldo. */
   const refreshConfig = useCallback(async () => {
     const cfg = await api<SiteConfig>('config', {cache: 'no-store'});
-    setProducts(prev => prev.map((p, id) => {
-      const s = cfg.products[id];
-      return s ? {...p, list: s.list, discount: s.discount, extra: s.extra, total: s.total ?? finalPrice(s.list, s.discount, s.extra)} : p;
-    }));
+    setProducts(prev => prev.map(p => cfg.products.find(s => s.id === p.id) ?? p));
     setBanner(cfg.banner);
   }, []);
 

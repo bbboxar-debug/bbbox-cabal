@@ -1,8 +1,14 @@
 import {getStore} from '@netlify/blobs';
 import {createHmac,createHash,timingSafeEqual,randomUUID} from 'node:crypto';
+import {normalizeOrder,isPayableOrder,transition,canTransition,STATUS_LABELS} from '../../shared/model.mjs';
+import {updateJSON} from '../lib/store.mjs';
 const json=(d,status=200)=>new Response(JSON.stringify(d),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 function admin(req){if(!process.env.SESSION_SECRET)return false;const t=(req.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('bbbox_admin='))?.slice(12);if(!t)return false;const [expiry,sig]=t.split('.');if(!sig||Number(expiry)<Date.now())return false;const hash=x=>createHash('sha256').update(x).digest();return timingSafeEqual(hash(sig),hash(createHmac('sha256',process.env.SESSION_SECRET).update(expiry).digest('hex')));}
 const db=()=>getStore({name:'bbbox-orders',consistency:'strong'});
+// Guarda el resultado del cobro en el pedido y, si corresponde, lo mueve de estado (pagado, rechazado o en revisión).
+async function recordPayment(id,payment,to){
+ return updateJSON(db(),id,raw=>{const o=normalizeOrder(raw);return to&&o.status!==to&&canTransition(o.status,to)?transition(o,to,{by:'payway',payment,at:payment.at}):{...o,payment,updatedAt:payment.at};});
+}
 // Medio de pago de Payway para Cabal: 63 = Cabal Payway (crédito, por defecto), 108 = Cabal Débito Payway, 27 = "CABAL" en tablas antiguas.
 // Se puede cambiar con PAYWAY_PAYMENT_METHOD_ID para probar en sandbox; cualquier otro valor se rechaza.
 const ALLOWED_METHODS=[63,108,27];
@@ -44,8 +50,8 @@ export default async function(req){
  if(req.method!=='POST'||req.headers.get('origin')!==new URL(req.url).origin)return json({error:'Solicitud no autorizada'},403);
  const raw=await req.text();if(raw.length>3000)return json({error:'Solicitud demasiado grande'},413);const data=JSON.parse(raw);
  if(typeof data.orderId!=='string'||!/^[0-9a-f-]{36}$/.test(data.orderId))return json({error:'Pedido inválido'},400);
- const order=await db().get(data.orderId,{type:'json'});if(!order)return json({error:'Pedido no encontrado'},404);
- if(order.items.some(x=>![0,3].includes(x.id)))return json({error:'El pago único está disponible solo para planes de un mes. La suscripción trimestral requiere la habilitación de débito automático.'},400);
+ const order=normalizeOrder(await db().get(data.orderId,{type:'json'}));if(!order)return json({error:'Pedido no encontrado'},404);
+ if(!isPayableOrder(order.items))return json({error:'El pago único está disponible solo para planes de un mes. La suscripción trimestral requiere la habilitación de débito automático.'},400);
  if(order.status==='paid')return json({error:'Este pedido ya figura pagado.'},409);
  const attempts=getStore({name:'bbbox-sandbox-payments',consistency:'strong'});
  if(action==='status'){const result=await attempts.get(order.id,{type:'json'});return json({payment:result?view(result):null});}
@@ -58,25 +64,28 @@ export default async function(req){
  const nextId=randomUUID(),createdAt=new Date().toISOString();
  const reserved=await attempts.setJSON(retryKey,{orderId:nextId,createdAt},{onlyIfNew:true});
  if(!reserved.modified)return json({error:'Ya se está preparando un nuevo pedido de prueba. Consultá el panel.'},409);
- const {sandboxPayment,...original}=order;
- await db().setJSON(nextId,{...original,id:nextId,createdAt,paidAt:null,status:'pending',sandboxRetryOf:order.id});
+ await db().setJSON(nextId,{...order,id:nextId,createdAt,updatedAt:createdAt,paidAt:null,status:'pending',payment:null,statusHistory:[{from:null,to:'pending',at:createdAt,by:'admin',note:'Nuevo intento de prueba del pedido '+order.id.slice(0,8)}],retryOf:order.id});
  return json({orderId:nextId},201);
  }
  if(action!=='charge')return json({error:'Ruta no disponible'},404);
  if(typeof data.token!=='string'||!/^[A-Za-z0-9_-]{8,200}$/.test(data.token)||typeof data.bin!=='string'||!/^\d{6}$/.test(data.bin))return json({error:'Token de tarjeta inválido'},400);
  const amount=Math.round(order.subtotal*100);if(!Number.isSafeInteger(amount)||amount<=0)return json({error:'Importe inválido'},400);
  const existing=await attempts.get(order.id,{type:'json'});if(existing)return json({...view(existing),message:view(existing).message+' No se volvió a enviar el pago.'});
+ if(order.status!=='pending')return json({error:'Este pedido no está pendiente de pago ('+(STATUS_LABELS[order.status]||order.status)+').'},409);
+ const environment=process.env.PAYWAY_ENV==='sandbox'?'sandbox':'live';
  const locked=await attempts.setJSON(order.id,{status:'processing',createdAt:new Date().toISOString(),amount},{onlyIfNew:true});if(!locked.modified)return json({error:'El pedido ya está siendo procesado. Consultá su estado antes de volver a intentar.'},409);
  const operation='BBX'+order.id.replaceAll('-','');
  const payload={site_transaction_id:operation,token:data.token,payment_method_id:method,bin:data.bin,amount,currency:'ARS',installments:1,payment_type:'single',sub_payments:[],description:'BBbox Cabal - prueba sin envío',customer:{id:order.id,email:order.customer.email}};
  let response,result;
  try{response=await fetch('https://developers.decidir.com/api/v2/payments',{method:'POST',headers:{apikey:process.env.PAYWAY_PRIVATE_KEY,'Content-Type':'application/json','X-Source':Buffer.from(JSON.stringify({service:'SDK-NODE',grouper:'BBbox',developer:'BBbox'})).toString('base64')},body:JSON.stringify(payload),signal:AbortSignal.timeout(18000)});result=await response.json();}
- catch{await attempts.setJSON(order.id,{status:'review',operation,amount,createdAt:new Date().toISOString()});return json({status:'review',message:'No se pudo confirmar la respuesta de Payway. No repitas el pago: revisá la operación en el portal.'},202);}
+ catch{const at=new Date().toISOString();await attempts.setJSON(order.id,{status:'review',operation,amount,createdAt:at});await recordPayment(order.id,{environment,status:'review',paymentId:null,operation,amount,at},'payment_review');return json({status:'review',message:'No se pudo confirmar la respuesta de Payway. No repitas el pago: revisá la operación en el portal.'},202);}
  // Never accept a browser callback or a success URL as proof of payment.
  const verified=response.ok&&result.status==='approved'&&Number(result.amount)===amount&&result.site_transaction_id===operation&&Number(result.payment_method_id)===method&&String(result.currency).toUpperCase()==='ARS'&&String(result.site_id)===String(process.env.PAYWAY_SITE_ID);
  const rejected=result.status==='rejected';const status=verified?'sandbox_approved':rejected?'sandbox_rejected':response.status>=400&&response.status<500?'request_error':'review';
  const record={status,paymentId:result.id||null,operation,amount,createdAt:new Date().toISOString(),gatewayStatus:typeof result.status==='string'?result.status:'unknown',httpStatus:response.status,diagnostic:verified?null:diagnostic(result,[data.token,data.bin,order.customer.email,order.id])};await attempts.setJSON(order.id,record);
- const current=await db().get(order.id,{type:'json'});await db().setJSON(order.id,{...current,sandboxPayment:record});
+ const paymentStatus=verified?'approved':rejected?'rejected':status==='request_error'?'request_error':'review';
+ // Un error de solicitud (HTTP 4xx sin operación) deja el pedido pendiente: Payway no llegó a procesar el pago.
+ await recordPayment(order.id,{environment,status:paymentStatus,paymentId:record.paymentId,operation,amount,at:record.createdAt},{approved:'paid',rejected:'payment_rejected',review:'payment_review'}[paymentStatus]||null);
  return json(view(record));
  }catch{return json({error:'No pudimos completar la prueba. Revisá el estado del pedido antes de repetirla.'},500)}
 }

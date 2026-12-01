@@ -48,7 +48,7 @@ export default function CustomerDialog({open, onClose, cart, refreshConfig}: Pro
         throw new Error('No pudimos verificar los precios. Intentá nuevamente.');
       });
       const customer = Object.fromEntries(new FormData(form)) as unknown as Customer;
-      const order = await api<{id: string}>('orders', {method: 'POST', body: JSON.stringify({customer, items: cart})});
+      const order = await api<{id: string}>('orders', {method: 'POST', body: JSON.stringify({customer, items: cart.map(x => ({productId: x.id, qty: x.qty}))})});
       if (isPayable(cart.map(x => x.id))) {
         // Carga completa de la página de pago: así no queda el CSS de la landing aplicado.
         window.location.assign('/pago/' + order.id);

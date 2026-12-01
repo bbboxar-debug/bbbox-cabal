@@ -4,6 +4,7 @@ import Login from '../admin/Login';
 import OrderDetail from '../admin/OrderDetail';
 import OrdersTable from '../admin/OrdersTable';
 import SettingsEditor from '../admin/SettingsEditor';
+import {isRealSale} from '../../shared/model.mjs';
 import {api, ApiError, type Order} from '../lib/api';
 import {money} from '../lib/money';
 
@@ -46,7 +47,13 @@ export default function Admin() {
     }
   };
 
-  const paid = orders.filter(o => o.status === 'paid');
+  // Ventas reales: pagadas, enviadas o entregadas, sin contar pagos de prueba.
+  const sales = orders.filter(isRealSale);
+  const awaiting = orders.filter(o => o.status === 'pending' || o.status === 'payment_review');
+  const onChanged = (saved: Order) => {
+    setOrders(list => list.map(o => (o.id === saved.id ? saved : o)));
+    setSelected(saved);
+  };
 
   return (
     <>
@@ -65,19 +72,19 @@ export default function Admin() {
             <h1>Pedidos y clientes</h1>
             <p>Todo lo que necesitás para acompañar cada experiencia BBbox.</p>
             <div className="notice">
-              La fecha de pedido se registra al guardar la orden. Una venta se considera pagada únicamente cuando Payway confirma el pago. Integración de pagos pendiente.
+              La fecha de pedido se registra al guardar la orden. Un pedido pasa a pagado cuando Payway confirma el pago, o cuando el equipo lo marca a mano indicando cómo se cobró. Los pagos de prueba (sandbox) no cuentan como ventas.
             </div>
             <SettingsEditor />
             <div className="metrics">
               <div className="metric"><small>Pedidos registrados</small><strong id="count">{orders.length}</strong></div>
-              <div className="metric"><small>Pendientes de pago</small><strong id="pending">{orders.filter(o => o.status === 'pending').length}</strong></div>
-              <div className="metric"><small>Ventas pagadas</small><strong id="revenue">{money(paid.reduce((n, o) => n + o.subtotal, 0))}</strong></div>
+              <div className="metric"><small>Pendientes de pago o en revisión</small><strong id="pending">{awaiting.length}</strong></div>
+              <div className="metric"><small>Ventas pagadas ({sales.length})</small><strong id="revenue">{money(sales.reduce((n, o) => n + o.subtotal, 0))}</strong></div>
             </div>
             <OrdersTable orders={orders} status={status} onRefresh={load} onSelect={setSelected} />
           </section>
         )}
       </main>
-      <OrderDetail order={selected} onClose={() => setSelected(null)} />
+      <OrderDetail order={selected} onClose={() => setSelected(null)} onChanged={onChanged} />
     </>
   );
 }

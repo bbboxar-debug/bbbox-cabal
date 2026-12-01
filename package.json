@@ -5,8 +5,8 @@
   "scripts": {
     "dev": "netlify dev",
     "dev:vite": "vite",
-    "build": "node --check netlify/functions/api.mjs && node --check netlify/functions/payway.mjs && tsc --noEmit && vite build",
-    "test": "node --test tests/payway.test.mjs && node scripts/run-vitest.mjs"
+    "build": "node --check netlify/functions/api.mjs && node --check netlify/functions/payway.mjs && node --check shared/model.mjs && tsc --noEmit && vite build",
+    "test": "node --test --experimental-test-module-mocks \"tests/*.test.mjs\" && node scripts/run-vitest.mjs"
   },
   "dependencies": {
     "@netlify/blobs": "^10.0.0",

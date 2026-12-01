@@ -3,7 +3,7 @@ import galleries from '../data/galleries';
 import {money} from '../lib/money';
 import {badgeText, perMonthRegular, type Product} from '../lib/products';
 
-const goTo = (id: number) => {
+const goTo = (id: string) => {
   window.location.hash = 'producto-' + id;
 };
 
@@ -45,14 +45,14 @@ function CardImage({product}: {product: Product}) {
       onMouseLeave={stop}
       onBlur={stop}
     >
-      <img src={photos[index]} alt={`Ejemplo BBbox ${product.key === 'luxury' ? 'K-Luxury' : 'K-Deluxe'}`} loading="lazy" />
+      <img src={photos[index]} alt={`Ejemplo BBbox ${product.lineName}`} loading="lazy" />
       <span className="badge">{badgeText(product)}</span>
     </div>
   );
 }
 
 export default function PlanCard({product}: {product: Product}) {
-  const line = product.key === 'luxury' ? 'K-Luxury' : 'K-Deluxe';
+  const line = product.lineName;
   const quarterly = product.months === 3;
   return (
     <article className="card">
@@ -91,7 +91,7 @@ export default function PlanCard({product}: {product: Product}) {
             <div className="quarter-total single-saving">Tu momento de cuidarte, con Cabal</div>
           )}
         </div>
-        <button className="button" data-plan={product.key} data-duration={product.months} onClick={() => goTo(product.id)}>
+        <button className="button" data-plan={product.line} data-duration={product.months} onClick={() => goTo(product.id)}>
           <span>Agregar al carrito</span>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
             <path d="M5 8h14l1 13H4L5 8Z" />

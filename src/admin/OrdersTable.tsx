@@ -1,9 +1,12 @@
 import {useMemo, useState} from 'react';
-import type {Order} from '../lib/api';
+import {STATUS_LABELS, isTestPayment} from '../../shared/model.mjs';
+import type {Order, OrderStatus} from '../lib/api';
 import {ordersToCsv} from '../lib/csv';
 import {formatDate, money} from '../lib/money';
 
 type Props = {orders: Order[]; status: string; onRefresh: () => void; onSelect: (o: Order) => void};
+
+export const statusText = (o: Order) => STATUS_LABELS[o.status] + (isTestPayment(o) && o.status === 'paid' ? ' (prueba)' : '');
 
 export function filterOrders(orders: Order[], query: string, state: string) {
   const q = query.toLowerCase().trim();
@@ -34,8 +37,9 @@ export default function OrdersTable({orders, status, onRefresh, onSelect}: Props
         <input id="search" placeholder="Buscar por nombre, DNI, mail o pedido" aria-label="Buscar pedidos" value={query} onChange={e => setQuery(e.target.value)} />
         <select id="filter" aria-label="Estado" value={state} onChange={e => setState(e.target.value)}>
           <option value="">Todos los estados</option>
-          <option value="pending">Pendientes de pago</option>
-          <option value="paid">Pagados</option>
+          {(Object.keys(STATUS_LABELS) as OrderStatus[]).map(s => (
+            <option key={s} value={s}>{STATUS_LABELS[s]}</option>
+          ))}
         </select>
         <button id="refresh" className="secondary" onClick={onRefresh}>Actualizar</button>
         <button id="export" onClick={() => downloadCsv(rows)}>Exportar CSV</button>
@@ -53,7 +57,7 @@ export default function OrdersTable({orders, status, onRefresh, onSelect}: Props
                 <td>{o.customer.name}</td>
                 <td>{o.items.map(x => x.name + ' × ' + x.qty).join(' · ')}</td>
                 <td>{money(o.subtotal)}</td>
-                <td>{o.status === 'paid' ? 'Pagado' : 'Pendiente de pago'}</td>
+                <td><span className={'pill status-' + o.status}>{statusText(o)}</span></td>
                 <td><button className="secondary" onClick={() => onSelect(o)}>Ver detalle</button></td>
               </tr>
             ))}
