@@ -10,7 +10,7 @@ const id='11111111-1111-4111-8111-111111111111';
 function setup(){stores.clear();process.env.PAYWAY_ENV='sandbox';process.env.SESSION_SECRET='unit-test-secret';process.env.PAYWAY_PUBLIC_KEY='unit-public';process.env.PAYWAY_PRIVATE_KEY='unit-private';process.env.PAYWAY_SITE_ID='unit-site';globalThis.__mockStore({name:'bbbox-orders'});stores.get('bbbox-orders').set(id,{id,status:'pending',subtotal:146000,items:[{id:3,qty:1}],customer:{email:'test@example.test'},sandboxPayment:{status:'old'}})}
 function req(action,body={}){const expiry=String(Date.now()+60000),sig=createHmac('sha256',process.env.SESSION_SECRET).update(expiry).digest('hex');return new Request('https://example.test/.netlify/functions/payway?action='+action,{method:'POST',headers:{origin:'https://example.test',cookie:'bbbox_admin='+expiry+'.'+sig},body:JSON.stringify({orderId:id,...body})})}
 const originalFetch=globalThis.fetch;let calls=[];
-function gateway(){globalThis.fetch=async(url,opts)=>{calls.push({url,payload:JSON.parse(opts.body)});const p=calls.at(-1).payload;return Response.json({id:123,status:'approved',amount:p.amount,site_transaction_id:p.site_transaction_id,payment_method_id:63,currency:'ARS',site_id:'unit-site'})}}
+function gateway(){globalThis.fetch=async(url,opts)=>{calls.push({url,payload:JSON.parse(opts.body)});const p=calls.at(-1).payload;return Response.json({id:123,status:'approved',amount:p.amount,site_transaction_id:p.site_transaction_id,payment_method_id:globalThis.__gatewayMethod??p.payment_method_id,currency:'ARS',site_id:'unit-site'})}}
 test('backend payment validation and duplicate protection',async()=>{
  setup();calls=[];gateway();let r=await handler(req('charge',{token:'test-token-123',bin:'58605700'}));assert.equal(r.status,400);assert.equal(calls.length,0);
  r=await handler(req('charge',{token:'test-token-123',bin:'586057'}));assert.equal((await r.json()).status,'sandbox_approved');assert.equal(calls.length,1);assert.equal(calls[0].payload.bin,'586057');assert.equal(calls[0].payload.amount,14600000);assert.equal(calls[0].payload.payment_method_id,63);
@@ -41,6 +41,17 @@ test('public checkout is rate limited per connection',async()=>{
  assert.equal(last.status,429);assert(calls.length<=1);
  setup();calls=[];for(let i=0;i<60;i++)assert.notEqual((await handler(pub('status',{},{'x-nf-client-connection-ip':'203.0.113.8'}))).status,429);
  assert.equal((await handler(pub('status',{},{'x-nf-client-connection-ip':'203.0.113.8'}))).status,429);
+});
+test('payment method id: default 63, configurable 108/27, invalid value rejected, mismatch never approved',async()=>{
+ const charge=()=>handler(pub('charge',{token:'test-token-123',bin:'586057'}));
+ delete process.env.PAYWAY_PAYMENT_METHOD_ID;
+ setup();calls=[];gateway();let r=await charge();assert.equal((await r.json()).status,'sandbox_approved');assert.equal(calls[0].payload.payment_method_id,63);
+ const cfg=async()=>(await (await handler(new Request('https://example.test/.netlify/functions/payway?action=config'))).json());
+ assert.equal((await cfg()).paymentMethodId,63);
+ for(const id of [108,27]){process.env.PAYWAY_PAYMENT_METHOD_ID=String(id);setup();calls=[];gateway();assert.equal((await cfg()).paymentMethodId,id);r=await charge();assert.equal((await r.json()).status,'sandbox_approved');assert.equal(calls[0].payload.payment_method_id,id);assert.equal(calls[0].payload.bin,'586057')}
+ for(const bad of ['999','abc','63.5','0']){process.env.PAYWAY_PAYMENT_METHOD_ID=bad;setup();calls=[];gateway();r=await charge();assert.equal(r.status,503);assert.match((await r.json()).error,/PAYWAY_PAYMENT_METHOD_ID/);assert.equal(calls.length,0)}
+ process.env.PAYWAY_PAYMENT_METHOD_ID='108';setup();calls=[];gateway();globalThis.__gatewayMethod=63;r=await charge();assert.notEqual((await r.json()).status,'sandbox_approved');
+ delete globalThis.__gatewayMethod;delete process.env.PAYWAY_PAYMENT_METHOD_ID;
 });
 test.after(()=>{globalThis.fetch=originalFetch;delete globalThis.__mockStore});
 

@@ -17,6 +17,8 @@ npm install
 Crear un archivo .env (no se sube a GitHub) con:
   ADMIN_PASSWORD, SESSION_SECRET (32 bytes aleatorios), PAYWAY_ENV=sandbox,
   PAYWAY_PUBLIC_KEY, PAYWAY_PRIVATE_KEY, PAYWAY_SITE_ID
+  PAYWAY_PAYMENT_METHOD_ID (opcional): 63 = Cabal Payway crédito (por defecto), 108 = Cabal Débito Payway, 27 = "CABAL" antiguo.
+  Cualquier otro valor se rechaza. Sirve para probar en sandbox qué id corresponde a la tarjeta de prueba.
 Levantar todo junto (app + funciones):  npx netlify dev
 Solo el frontend:                      npm run dev:vite
 Pruebas:                               npm test
