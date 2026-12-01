@@ -13,9 +13,22 @@ async function limited(req,group,max,period){const ip=req.headers.get('x-nf-clie
 const safeCode=x=>typeof x==='string'&&/^[A-Za-z_][A-Za-z0-9_.:-]{0,79}$/.test(x)&&!/[0-9]{6}/.test(x)?x:null;
 function diagnostic(result,redactions=[]){
  const clean=x=>{if(typeof x!=='string'&&typeof x!=='number')return null;let t=String(x).slice(0,1000);for(const v of [...redactions,process.env.PAYWAY_PUBLIC_KEY,process.env.PAYWAY_PRIVATE_KEY].filter(Boolean))t=t.split(String(v)).join('[oculto]');return t.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[email oculto]').replace(/[A-Za-z0-9_-]{20,}/g,'[identificador oculto]').replace(/\d(?:[ -]?\d){5,}/g,'[número oculto]').replace(/[<>\r\n]/g,' ').slice(0,400);};
- return {type:safeCode(result?.error_type)||safeCode(result?.error?.type),code:clean(result?.code||result?.error?.code),message:clean(result?.message||result?.error?.message),fields:(Array.isArray(result?.validation_errors)?result.validation_errors:[]).slice(0,12).map(x=>({code:safeCode(x.code),param:safeCode(x.param)})).filter(x=>x.code||x.param)};
+ return {type:safeCode(result?.error_type)||safeCode(result?.error?.type),code:clean(result?.code||result?.error?.code),message:clean(result?.message||result?.error?.message),fields:(Array.isArray(result?.validation_errors)?result.validation_errors:[]).slice(0,12).map(x=>({code:safeCode(x.code),param:safeCode(x.param)})).filter(x=>x.code||x.param),
+  // Pago rechazado (HTTP 402): Payway informa el motivo en status_details.error. Solo se guardan textos cortos y saneados.
+  rejection:result?.status_details?.error?{type:safeCode(result.status_details.error.type),reasonId:clean(result.status_details.error.reason?.id),reason:clean(result.status_details.error.reason?.description),extra:clean(result.status_details.error.reason?.additional_description)}:null};
 }
-function view(r){const invalid=r.status==='request_error'||(r.httpStatus>=400&&r.httpStatus<500);const d=r.diagnostic;const details=d?[d.type,d.code,d.message,...(d.fields||[]).map(x=>[x.param,x.code].filter(Boolean).join(': '))].filter(Boolean).join(' · '):'';return {status:invalid?'request_error':r.status,paymentId:r.paymentId||null,httpStatus:r.httpStatus||null,diagnostic:d||null,message:invalid?'Payway devolvió HTTP '+r.httpStatus+'. La solicitud no fue aceptada.'+(details?' Detalle: '+details: ' El registro anterior no conservó el motivo específico del error.'):(r.status==='sandbox_approved'?'Prueba aprobada por Payway. No es una venta real.':r.status==='sandbox_rejected'?'Payway rechazó la prueba. No se registró una venta.':'No se pudo confirmar el resultado. Este es el estado guardado; no es una nueva consulta a Payway. No repitas el pago.')};}
+function view(r){
+ // Solo es un error de solicitud lo que Payway no llegó a procesar. Un rechazo (HTTP 402 con operación) es otra cosa.
+ const invalid=r.status==='request_error';
+ const d=r.diagnostic,rj=d?.rejection;
+ const rejectionText=rj?[rj.reasonId&&('código '+rj.reasonId),rj.reason,rj.extra,rj.type].filter(Boolean).join(' · '):'';
+ const details=d?[d.type,d.code,d.message,...(d.fields||[]).map(x=>[x.param,x.code].filter(Boolean).join(': '))].filter(Boolean).join(' · '):'';
+ const message=invalid?'Payway devolvió HTTP '+r.httpStatus+'. La solicitud no fue aceptada.'+(details?' Detalle: '+details:' El registro anterior no conservó el motivo específico del error.')
+  :r.status==='sandbox_approved'?'Prueba aprobada por Payway. No es una venta real.'
+  :r.status==='sandbox_rejected'?'Payway rechazó la prueba (HTTP '+(r.httpStatus||'?')+'). No se registró una venta.'+(rejectionText?' Motivo: '+rejectionText+'.':details?' Detalle: '+details+'.':' El motivo no quedó registrado en este intento.')
+  :'No se pudo confirmar el resultado. Este es el estado guardado; no es una nueva consulta a Payway. No repitas el pago.';
+ return {status:invalid?'request_error':r.status,paymentId:r.paymentId||null,httpStatus:r.httpStatus||null,diagnostic:d||null,message};
+}
 export default async function(req){
  try{
  const action=new URL(req.url).searchParams.get('action');
@@ -62,7 +75,7 @@ export default async function(req){
  // Never accept a browser callback or a success URL as proof of payment.
  const verified=response.ok&&result.status==='approved'&&Number(result.amount)===amount&&result.site_transaction_id===operation&&Number(result.payment_method_id)===method&&String(result.currency).toUpperCase()==='ARS'&&String(result.site_id)===String(process.env.PAYWAY_SITE_ID);
  const rejected=result.status==='rejected';const status=verified?'sandbox_approved':rejected?'sandbox_rejected':response.status>=400&&response.status<500?'request_error':'review';
- const record={status,paymentId:result.id||null,operation,amount,createdAt:new Date().toISOString(),gatewayStatus:typeof result.status==='string'?result.status:'unknown',httpStatus:response.status,diagnostic:response.ok?null:diagnostic(result,[data.token,data.bin,order.customer.email,order.id])};await attempts.setJSON(order.id,record);
+ const record={status,paymentId:result.id||null,operation,amount,createdAt:new Date().toISOString(),gatewayStatus:typeof result.status==='string'?result.status:'unknown',httpStatus:response.status,diagnostic:verified?null:diagnostic(result,[data.token,data.bin,order.customer.email,order.id])};await attempts.setJSON(order.id,record);
  const current=await db().get(order.id,{type:'json'});await db().setJSON(order.id,{...current,sandboxPayment:record});
  return json(view(record));
  }catch{return json({error:'No pudimos completar la prueba. Revisá el estado del pedido antes de repetirla.'},500)}

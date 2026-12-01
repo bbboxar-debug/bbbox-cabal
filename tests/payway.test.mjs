@@ -53,5 +53,19 @@ test('payment method id: default 63, configurable 108/27, invalid value rejected
  process.env.PAYWAY_PAYMENT_METHOD_ID='108';setup();calls=[];gateway();globalThis.__gatewayMethod=63;r=await charge();assert.notEqual((await r.json()).status,'sandbox_approved');
  delete globalThis.__gatewayMethod;delete process.env.PAYWAY_PAYMENT_METHOD_ID;
 });
+test('rejected payment (HTTP 402) is shown as a rejection with its reason, not as a malformed request',async()=>{
+ setup();calls=[];
+ globalThis.fetch=async(url,opts)=>{calls.push({url,payload:JSON.parse(opts.body)});return Response.json({id:16220252,status:'rejected',site_transaction_id:calls.at(-1).payload.site_transaction_id,status_details:{ticket:'1234',error:{type:'invalid_card',reason:{id:3,description:'COMERCIO INVALIDO',additional_description:'Verificar establecimiento'}}}},{status:402})};
+ const r=await handler(pub('charge',{token:'test-token-123',bin:'589657'}));const d=await r.json();
+ assert.equal(d.status,'sandbox_rejected');assert.equal(d.paymentId,16220252);assert.equal(d.httpStatus,402);
+ assert.match(d.message,/rechaz/i);assert.match(d.message,/COMERCIO INVALIDO/);assert.match(d.message,/código 3/);assert.doesNotMatch(d.message,/solicitud no fue aceptada/);
+ // el motivo queda guardado y se ve igual al consultar el estado
+ const s=await (await handler(pub('status'))).json();assert.equal(s.payment.status,'sandbox_rejected');assert.match(s.payment.message,/COMERCIO INVALIDO/);
+ // una solicitud mal armada (HTTP 400) sigue mostrándose como error de solicitud
+ setup();calls=[];
+ globalThis.fetch=async()=>Response.json({error_type:'invalid_request_error',validation_errors:[{code:'invalid_param',param:'bin'}]},{status:400});
+ const e=await (await handler(pub('charge',{token:'test-token-123',bin:'589657'}))).json();
+ assert.equal(e.status,'request_error');assert.match(e.message,/no fue aceptada/);assert.match(e.message,/bin: invalid_param/);
+});
 test.after(()=>{globalThis.fetch=originalFetch;delete globalThis.__mockStore});
 
