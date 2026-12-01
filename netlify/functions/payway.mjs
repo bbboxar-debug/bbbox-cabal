@@ -3,6 +3,8 @@ import {createHmac,createHash,timingSafeEqual,randomUUID} from 'node:crypto';
 const json=(d,status=200)=>new Response(JSON.stringify(d),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 function admin(req){if(!process.env.SESSION_SECRET)return false;const t=(req.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('bbbox_admin='))?.slice(12);if(!t)return false;const [expiry,sig]=t.split('.');if(!sig||Number(expiry)<Date.now())return false;const hash=x=>createHash('sha256').update(x).digest();return timingSafeEqual(hash(sig),hash(createHmac('sha256',process.env.SESSION_SECRET).update(expiry).digest('hex')));}
 const db=()=>getStore({name:'bbbox-orders',consistency:'strong'});
+// Límite de intentos por conexión (misma técnica que api.mjs). Si no hay IP, no limita.
+async function limited(req,group,max,period){const ip=req.headers.get('x-nf-client-connection-ip');if(!ip)return false;const store=getStore({name:'bbbox-rate',consistency:'strong'});const slot=Math.floor(Date.now()/period),key=group+'-'+createHash('sha256').update(ip+':'+slot).digest('hex');const current=await store.get(key,{type:'json'})||{count:0};if(current.count>=max)return true;await store.setJSON(key,{count:current.count+1});return false;}
 // Keep only diagnostic codes and field paths, never gateway payloads or card values.
 const safeCode=x=>typeof x==='string'&&/^[A-Za-z_][A-Za-z0-9_.:-]{0,79}$/.test(x)&&!/[0-9]{6}/.test(x)?x:null;
 function diagnostic(result,redactions=[]){
@@ -15,7 +17,10 @@ export default async function(req){
  const action=new URL(req.url).searchParams.get('action');
  // Deliberately sandbox-only until live payment and shipping verification are complete.
  if(process.env.PAYWAY_ENV!=='sandbox')return json({error:'Esta versión solo habilita pruebas sandbox. No admite cobros reales.'},403);
- if(!admin(req))return json({error:'Para probar pagos ingresá primero al panel administrativo en este mismo navegador.'},401);
+ // El pago de prueba es público (solo sandbox, validado arriba). Preparar un nuevo intento sigue siendo solo para el equipo.
+ if(action==='retry'&&!admin(req))return json({error:'Solo el equipo de BBbox puede preparar un nuevo intento de prueba.'},401);
+ const charging=action==='charge';
+ if(await limited(req,charging?'pay-charge':'pay-read',charging?10:60,charging?3600000:900000))return json({error:'Demasiados intentos desde esta conexión. Probá de nuevo más tarde.'},429);
  if(!process.env.PAYWAY_PUBLIC_KEY||!process.env.PAYWAY_PRIVATE_KEY||!process.env.PAYWAY_SITE_ID)return json({error:'Falta completar la configuración de prueba de Payway.'},503);
  if(action==='config'&&req.method==='GET')return json({environment:'sandbox',publicKey:process.env.PAYWAY_PUBLIC_KEY,siteId:process.env.PAYWAY_SITE_ID,endpoint:'https://developers.decidir.com/api/v2',paymentMethodId:63});
  if(req.method!=='POST'||req.headers.get('origin')!==new URL(req.url).origin)return json({error:'Solicitud no autorizada'},403);

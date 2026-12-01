@@ -1,22 +1,45 @@
 [build]
-  publish = "public"
+  publish = "dist"
   command = "npm run build"
+
 [functions]
   node_bundler = "esbuild"
+
+# Desarrollo local: `netlify dev` levanta Vite y lo sirve junto con las funciones.
+[dev]
+  command = "npm run dev:vite"
+  targetPort = 5173
+  framework = "#custom"
+
 [[redirects]]
   from = "/api/*"
   to = "/.netlify/functions/api/:splat"
   status = 200
+
+# Rutas de la app (/admin, /pago/:id). Va después de /api para no pisarlo.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
 [[headers]]
-  for = "/admin.html"
+  for = "/admin"
   [headers.values]
     Cache-Control = "no-store"
     X-Frame-Options = "DENY"
     Referrer-Policy = "same-origin"
 
 [[headers]]
-  for = "/payway-prueba.html"
+  for = "/pago/*"
   [headers.values]
     Cache-Control = "no-store"
     X-Frame-Options = "DENY"
     Referrer-Policy = "no-referrer"
+    # Solo reporta (no bloquea): el SDK de Payway puede pedir otros orígenes que no pudimos verificar sin
+    # credenciales. Cuando se pruebe en sandbox y no haya violaciones, cambiar a Content-Security-Policy.
+    Content-Security-Policy-Report-Only ="default-src 'self'; script-src 'self' https://ventasonline.payway.com.ar; connect-src 'self' https://developers.decidir.com https://ventasonline.payway.com.ar; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

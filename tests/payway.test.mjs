@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createHmac} from 'node:crypto';
-import vm from 'node:vm';
 const source=await readFile(new URL('../netlify/functions/payway.mjs',import.meta.url),'utf8');
 const stores=new Map();
 globalThis.__mockStore=({name})=>{if(!stores.has(name))stores.set(name,new Map());const map=stores.get(name);return {get:async k=>map.get(k)||null,setJSON:async(k,v,o)=>{if(o?.onlyIfNew&&map.has(k))return {modified:false};map.set(k,structuredClone(v));return {modified:true}}}};
@@ -25,13 +24,23 @@ test('retry only for confirmed BIN validation, preserving audit record',async()=
  for(const status of ['review','processing','sandbox_approved','sandbox_rejected']){await a.setJSON(id,{...old,status});assert.equal((await handler(req('retry'))).status,409)}
  await a.setJSON(id,{...old,paymentId:123});assert.equal((await handler(req('retry'))).status,409);
 });
-test('frontend sends six digits, never the card number, and blocks token mismatch',async()=>{
- const html=await readFile(new URL('../public/payway-prueba.html',import.meta.url),'utf8');const script=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1];
- async function run(tokenBin){let posted=null;const inputs=[{type:'text',value:'test-card'},{type:'hidden',value:'dni'}];const elements=new Map();const get=s=>{if(!elements.has(s))elements.set(s,{hidden:false,textContent:'',value:s==='#card-number'?'5860570000000008':'',querySelectorAll:()=>inputs});return elements.get(s)};
- class SDK{setPublishableKey(){}setTimeout(){}createToken(form,callback){void callback(201,{id:'unit-token-123',bin:tokenBin})}}
- const context={document:{querySelector:get},location:{hash:'#'+id},Decidir:SDK,fetch:async(url,opts)=>{if(url.endsWith('config'))return Response.json({endpoint:'https://sandbox.example.test',publicKey:'unit-public'});if(url.endsWith('status'))return Response.json({payment:null});posted=JSON.parse(opts.body);return Response.json({status:'sandbox_approved'})}};vm.runInNewContext(script,context);await new Promise(r=>setImmediate(r));await get('#payment-form').onsubmit({preventDefault(){}});await new Promise(r=>setImmediate(r));return {posted,elements}}
- const success=await run('58605700');assert.equal(success.posted.bin,'586057');assert.deepEqual(Object.keys(success.posted).sort(),['bin','orderId','token']);assert(!JSON.stringify(success.posted).includes('0000000008'));
- const mismatch=await run('589657');assert.equal(mismatch.posted,null);assert.match(mismatch.elements.get('#result').textContent,/no coincide/);
+const pub=(action,body={},headers={})=>new Request('https://example.test/.netlify/functions/payway?action='+action,{method:'POST',headers:{origin:'https://example.test',...headers},body:JSON.stringify({orderId:id,...body})});
+test('public sandbox checkout: no admin cookie needed, retry stays admin-only, production stays blocked',async()=>{
+ setup();calls=[];gateway();
+ const cfg=await handler(new Request('https://example.test/.netlify/functions/payway?action=config'));assert.equal(cfg.status,200);assert.equal((await cfg.json()).environment,'sandbox');
+ let r=await handler(pub('charge',{token:'test-token-123',bin:'586057'}));assert.equal((await r.json()).status,'sandbox_approved');assert.equal(calls.length,1);
+ r=await handler(pub('retry'));assert.equal(r.status,401);
+ setup();process.env.PAYWAY_ENV='production';
+ assert.equal((await handler(pub('charge',{token:'test-token-123',bin:'586057'}))).status,403);
+ assert.equal((await handler(new Request('https://example.test/.netlify/functions/payway?action=config'))).status,403);
+ assert.equal(calls.length,1);
+});
+test('public checkout is rate limited per connection',async()=>{
+ setup();calls=[];gateway();const ip={'x-nf-client-connection-ip':'203.0.113.7'};
+ let last;for(let i=0;i<11;i++)last=await handler(pub('charge',{token:'test-token-123',bin:'586057'},ip));
+ assert.equal(last.status,429);assert(calls.length<=1);
+ setup();calls=[];for(let i=0;i<60;i++)assert.notEqual((await handler(pub('status',{},{'x-nf-client-connection-ip':'203.0.113.8'}))).status,429);
+ assert.equal((await handler(pub('status',{},{'x-nf-client-connection-ip':'203.0.113.8'}))).status,429);
 });
 test.after(()=>{globalThis.fetch=originalFetch;delete globalThis.__mockStore});
 
